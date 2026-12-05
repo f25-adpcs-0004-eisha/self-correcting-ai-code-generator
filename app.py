@@ -3,8 +3,17 @@ import streamlit as st
 from dotenv import load_dotenv
 from generator import generate_initial_code, refine_code
 from verifier import run_verification_pipeline
+from database import (
+    init_db,
+    register_user,
+    authenticate_user,
+    save_user_history,
+    get_user_history,
+    clear_user_history
+)
 
-# Load API key securely from local .env or Streamlit Cloud Secrets
+# Initialize database & load API key
+init_db()
 load_dotenv()
 secret_api_key = os.getenv("GEMINI_API_KEY", "")
 if not secret_api_key:
@@ -19,12 +28,81 @@ st.set_page_config(
     layout="wide"
 )
 
-# Initialize Session State for Execution History
-if "history" not in st.session_state:
-    st.session_state.history = []
+# Initialize Session State for Authentication
+if "user" not in st.session_state:
+    st.session_state.user = None
+
+# ==========================================
+# AUTHENTICATION SCREEN (SIGN IN / SIGN UP)
+# ==========================================
+if st.session_state.user is None:
+    st.markdown("<br>", unsafe_allow_html=True)
+    col_left, col_center, col_right = st.columns([1, 1.4, 1])
+
+    with col_center:
+        st.title("🛡️ Self-Correcting AI Code Generator")
+        st.caption("Sign in to access the AI Code Studio & your saved generation history.")
+
+        auth_tab1, auth_tab2 = st.tabs(["🔑 Sign In", "📝 Create Account (Sign Up)"])
+
+        with auth_tab1:
+            with st.form("signin_form"):
+                login_email = st.text_input("Email Address", placeholder="e.g., eisha@university.edu")
+                login_password = st.text_input("Password", type="password", placeholder="Enter your password")
+                submit_login = st.form_submit_button("Sign In", type="primary", use_container_width=True)
+
+                if submit_login:
+                    success, result = authenticate_user(login_email, login_password)
+                    if success:
+                        st.session_state.user = result
+                        st.rerun()
+                    else:
+                        st.error(result)
+
+            st.divider()
+            if st.button("🚀 Continue as Guest (Quick Demo Mode)", use_container_width=True):
+                st.session_state.user = {"name": "Guest Evaluator", "email": "guest@demo.local"}
+                st.rerun()
+
+        with auth_tab2:
+            with st.form("signup_form"):
+                reg_name = st.text_input("Full Name", placeholder="e.g., Eisha Shahid")
+                reg_email = st.text_input("Email Address", placeholder="e.g., eisha@university.edu")
+                reg_password = st.text_input("Password (min 6 chars)", type="password")
+                reg_confirm = st.text_input("Confirm Password", type="password")
+                submit_signup = st.form_submit_button("Create Account", type="primary", use_container_width=True)
+
+                if submit_signup:
+                    if reg_password != reg_confirm:
+                        st.error("Passwords do not match.")
+                    else:
+                        success, msg = register_user(reg_name, reg_email, reg_password)
+                        if success:
+                            st.success(msg)
+                        else:
+                            st.error(msg)
+
+        st.markdown("---")
+        st.caption(
+            "**Developed by:** Eisha Shahid (`f25-adpcs-0004`), Ramsha Naimat (`f25-adpcs-0012`), "
+            "Minahil Bari (`f25-adpcs-0011`) | **Instructor:** Sir Awais Mughal"
+        )
+    st.stop()
+
+# ==========================================
+# LOGGED-IN APPLICATION DASHBOARD
+# ==========================================
+current_user = st.session_state.user
 
 # --- SIDEBAR CONFIGURATION ---
 with st.sidebar:
+    st.markdown(f"### 👤 Welcome, {current_user['name']}")
+    st.caption(f"📧 {current_user['email']}")
+    if st.button("🚪 Sign Out", use_container_width=True):
+        st.session_state.user = None
+        st.rerun()
+
+    st.divider()
     st.header("⚙️ System Configuration")
 
     if secret_api_key:
@@ -87,7 +165,7 @@ st.markdown(
 # --- TABS ---
 tab1, tab2, tab3 = st.tabs([
     "🚀 Code Generator & Verifier",
-    "📊 Execution History",
+    "📜 My Search & Code History",
     "🏗️ System Architecture"
 ])
 
@@ -111,7 +189,6 @@ with tab1:
             current_code = ""
             final_status = "Failed"
             attempts_used = 0
-            final_output = ""
 
             for attempt in range(1, max_retries + 1):
                 attempts_used = attempt
@@ -134,7 +211,6 @@ with tab1:
                 if passed:
                     st.success(f"✅ Verification Passed on Iteration #{attempt}!")
                     final_status = "Verified & Secure"
-                    final_output = exec_output
 
                     col1, col2 = st.columns(2)
                     with col1:
@@ -157,34 +233,46 @@ with tab1:
                     if attempt == max_retries:
                         st.warning("⚠️ Maximum self-correction retries reached without full resolution.")
 
-            # Save run to session history
-            st.session_state.history.append({
-                "prompt": user_prompt[:60] + ("..." if len(user_prompt) > 60 else ""),
-                "status": final_status,
-                "iterations": attempts_used,
-                "code": current_code
-            })
+            # Save run permanently into logged-in user's database history
+            save_user_history(
+                user_email=current_user["email"],
+                prompt=user_prompt.strip(),
+                status=final_status,
+                iterations=attempts_used,
+                final_code=current_code
+            )
 
 # ==========================================
-# TAB 2: EXECUTION HISTORY
+# TAB 2: USER PERSONAL SEARCH HISTORY
 # ==========================================
 with tab2:
-    st.subheader("📊 Session Verification Metrics")
-    if not st.session_state.history:
-        st.info("No code generation runs yet. Run a prompt in the first tab to see metrics here!")
+    user_records = get_user_history(current_user["email"])
+
+    col_h1, col_h2 = st.columns([3, 1])
+    with col_h1:
+        st.subheader(f"📜 Search & Generation History ({current_user['name']})")
+    with col_h2:
+        if user_records and st.button("🗑️ Clear My History", use_container_width=True):
+            clear_user_history(current_user["email"])
+            st.rerun()
+
+    if not user_records:
+        st.info("Your history is empty. Generate your first code in the first tab—it will be saved automatically to your account!")
     else:
-        total_runs = len(st.session_state.history)
-        verified_runs = sum(1 for item in st.session_state.history if item["status"] == "Verified & Secure")
-        avg_iters = round(sum(item["iterations"] for item in st.session_state.history) / total_runs, 2)
+        total_runs = len(user_records)
+        verified_runs = sum(1 for item in user_records if item["status"] == "Verified & Secure")
+        avg_iters = round(sum(item["iterations"] for item in user_records) / total_runs, 2)
 
         m1, m2, m3 = st.columns(3)
-        m1.metric("Total Prompts Run", total_runs)
+        m1.metric("My Total Searches", total_runs)
         m2.metric("Verified & Secure", verified_runs)
         m3.metric("Avg. Iterations to Fix", avg_iters)
 
         st.divider()
-        for idx, record in enumerate(reversed(st.session_state.history), 1):
-            with st.expander(f"Run #{total_runs - idx + 1} | {record['status']} ({record['iterations']} iteration(s)) — {record['prompt']}"):
+        for idx, record in enumerate(user_records, 1):
+            short_prompt = record["prompt"][:65] + ("..." if len(record["prompt"]) > 65 else "")
+            with st.expander(f"🕒 {record['timestamp']} | {record['status']} ({record['iterations']} iter) — {short_prompt}"):
+                st.markdown(f"**Full Prompt:** {record['prompt']}")
                 st.code(record["code"], language="python")
 
 # ==========================================
@@ -196,10 +284,10 @@ with tab3:
         """
         This system replaces single-pass LLM code generation with an automated **Generate → Verify → Refine** engineering pipeline:
 
-        1. **Transformer Synthesis Engine (`generator.py`):** Uses Google Gemini (`gemini-3.5-flash-lite`) to translate natural language requirements into Python source code and iteratively repair defects using diagnostic feedback.
-        2. **Static Syntax Verification (`verifier.py` - AST):** Parses code using Python's built-in `ast` module to catch syntax and structural errors before execution.
-        3. **Static Security Analysis (`verifier.py` - Bandit):** Scans the AST for OWASP/CWE vulnerabilities such as Command Injection (`B605`), hardcoded credentials (`B105`), and unsafe `eval()` calls (`B307`).
-        4. **Isolated Sandbox Execution (`verifier.py` - Subprocess):** Executes verified code in a timeout-protected subprocess to detect runtime exceptions (`ZeroDivisionError`, `TypeError`, etc.).
-        5. **Iterative Feedback Controller (`app.py`):** Captures compiler, security, and runtime error traces and feeds them back to the LLM until all gates pass.
+        1. **User Authentication & Persistence (`database.py`):** SQLite-backed user accounts with SHA-256 password hashing and per-user prompt/code history tracking.
+        2. **Transformer Synthesis Engine (`generator.py`):** Uses Google Gemini (`gemini-3.5-flash-lite`) to translate natural language requirements into Python source code and iteratively repair defects.
+        3. **Static Syntax Verification (`verifier.py` - AST):** Parses code using Python's built-in `ast` module to catch syntax errors before execution.
+        4. **Static Security Analysis (`verifier.py` - Bandit):** Scans the AST for OWASP/CWE vulnerabilities such as Command Injection (`B605`), hardcoded credentials (`B105`), and unsafe `eval()` calls (`B307`).
+        5. **Isolated Sandbox Execution (`verifier.py` - Subprocess):** Executes verified code in a timeout-protected subprocess to detect runtime exceptions.
         """
     )
