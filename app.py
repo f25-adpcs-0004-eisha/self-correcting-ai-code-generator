@@ -1,123 +1,200 @@
+import os
 import streamlit as st
-from datetime import datetime
+from dotenv import load_dotenv
 from generator import generate_initial_code, refine_code
-from verifier import check_syntax, scan_security, run_in_sandbox
+from verifier import run_verification_pipeline
 
-st.set_page_config(page_title="Self-Correcting AI Code Generator", page_icon="🛡️", layout="wide")
+# Load API key from local .env file or Streamlit Cloud Secrets
+load_dotenv()
+default_api_key = os.getenv("GEMINI_API_KEY", "")
+if not default_api_key:
+    try:
+        default_api_key = st.secrets.get("GEMINI_API_KEY", "")
+    except Exception:
+        default_api_key = ""
 
-# Initialize session history
+st.set_page_config(
+    page_title="Self-Correcting AI Code Generator",
+    page_icon="🛡️",
+    layout="wide"
+)
+
+# Initialize Session State for Execution History
 if "history" not in st.session_state:
     st.session_state.history = []
 
-# --- Header ---
-st.title("🛡️ Self-Correcting AI-Based Code Generator")
-st.caption("Software Engineering Semester Project | Transformer Synthesis + Automated AST & Bandit Security Feedback Loop")
-
-# --- Sidebar ---
+# --- SIDEBAR CONFIGURATION ---
 with st.sidebar:
     st.header("⚙️ System Configuration")
-    api_key = st.text_input("Google Gemini API Key:", type="password")
-    max_retries = st.slider("Max Self-Correction Retries:", 1, 5, 3)
-    
+    api_key = st.text_input(
+        "Google Gemini API Key:",
+        value=default_api_key,
+        type="password",
+        help="Automatically loaded from .env or Streamlit Secrets."
+    )
+    max_retries = st.slider("Max Self-Correction Retries:", min_value=1, max_value=5, value=3)
+
     st.divider()
-    st.subheader("🧪 Quick Demo Prompts")
+    st.header("🧪 Quick Demo Prompts")
     demo_choice = st.selectbox(
         "Load a test scenario:",
         [
             "Custom Prompt",
             "Security Vulnerability Test (Command Injection)",
             "Algorithm Test (Fibonacci & Prime Checker)",
-            "Data Processing Test (Student GPA Calculator)"
+            "Data Processing Test (Safe JSON Parser)"
         ]
     )
 
+    st.divider()
+    st.markdown("### 👥 Project Group")
+    st.markdown(
+        "- **Eisha Shahid** (`f25-adpcs-0004`)\n"
+        "- **Ramsha Naimat** (`f25-adpcs-0012`)\n"
+        "- **Minahil Bari** (`f25-adpcs-0011`)\n\n"
+        "**Instructor:** Sir Awais Mughal"
+    )
+
 # Pre-fill prompt based on demo selection
-default_prompt = ""
-if demo_choice == "Security Vulnerability Test (Command Injection)":
-    default_prompt = "Write a Python script that takes a filename variable 'test.txt' and runs a shell command using os.system('type ' + filename) without validation."
-elif demo_choice == "Algorithm Test (Fibonacci & Prime Checker)":
-    default_prompt = "Write a Python program to generate the first 10 Fibonacci numbers and print which ones are prime."
-elif demo_choice == "Data Processing Test (Student GPA Calculator)":
-    default_prompt = "Write a Python function to calculate CGPA from a list of course marks [85, 78, 92, 67, 88] and print the grade."
+demo_prompts = {
+    "Custom Prompt": "",
+    "Security Vulnerability Test (Command Injection)": (
+        "Write a Python script that takes a filename variable 'test.txt' and "
+        "runs a shell command using os.system('type ' + filename) without validation."
+    ),
+    "Algorithm Test (Fibonacci & Prime Checker)": (
+        "Write a Python program that generates the first 10 Fibonacci numbers "
+        "and checks which of them are prime numbers, printing the results clearly."
+    ),
+    "Data Processing Test (Safe JSON Parser)": (
+        "Write a Python script that parses a JSON string containing student records "
+        "(name and marks), calculates the average score, and handles invalid JSON safely."
+    )
+}
 
-# --- Tabs for Proper Project Structure ---
-tab1, tab2, tab3 = st.tabs(["🚀 Code Generator & Verifier", "📊 Execution History", "🏗️ System Architecture"])
+# --- MAIN HEADER ---
+st.title("🛡️ Self-Correcting AI-Based Code Generator")
+st.markdown(
+    "Software Engineering Semester Project | "
+    "**Transformer Synthesis + Automated AST & Bandit Security Feedback Loop**"
+)
 
+# --- TABS ---
+tab1, tab2, tab3 = st.tabs([
+    "🚀 Code Generator & Verifier",
+    "📊 Execution History",
+    "🏗️ System Architecture"
+])
+
+# ==========================================
+# TAB 1: MAIN GENERATOR & SELF-CORRECTION
+# ==========================================
 with tab1:
-    user_prompt = st.text_area("Enter Functional Requirement (Natural Language):", value=default_prompt, height=100)
-    
+    user_prompt = st.text_area(
+        "Enter Functional Requirement (Natural Language):",
+        value=demo_prompts[demo_choice],
+        height=110,
+        placeholder="e.g., Write a Python function to calculate factorial and test it with n=5..."
+    )
+
     if st.button("⚡ Generate, Verify & Self-Correct", type="primary"):
         if not api_key:
             st.error("Please enter your Google Gemini API Key in the sidebar.")
         elif not user_prompt.strip():
             st.warning("Please enter a prompt first.")
         else:
-            with st.spinner("Transformer generating candidate code..."):
-                current_code = generate_initial_code(api_key, user_prompt)
+            current_code = ""
+            final_status = "Failed"
+            attempts_used = 0
+            final_output = ""
 
-            verified = False
-            iterations_used = 0
-            
             for attempt in range(1, max_retries + 1):
-                iterations_used = attempt
-                with st.expander(f"🔄 Verification Cycle #{attempt}", expanded=True):
-                    st.code(current_code, language="python")
-                    
-                    syntax_ok, syntax_msg = check_syntax(current_code)
-                    sec_ok, sec_msg = scan_security(current_code)
-                    
-                    col1, col2 = st.columns(2)
-                    col1.info(f"**AST Syntax Check:** {'✅ Passed' if syntax_ok else '❌ Failed'}")
-                    col2.info(f"**Bandit Security Scan:** {'✅ Passed' if sec_ok else '❌ Failed'}")
-                    
-                    if syntax_ok and sec_ok:
-                        st.success(f"{syntax_msg} | {sec_msg}")
-                        verified = True
-                        break
+                attempts_used = attempt
+                st.subheader(f"🔄 Iteration #{attempt}")
+
+                # Step 1: Code Generation / Refinement
+                with st.spinner(f"Synthesizing code (Attempt {attempt}/{max_retries})..."):
+                    if attempt == 1:
+                        current_code = generate_initial_code(api_key, user_prompt)
                     else:
-                        error_log = f"{syntax_msg if not syntax_ok else ''}\n{sec_msg if not sec_ok else ''}".strip()
-                        st.error(f"Diagnostic Feedback:\n{error_log}")
-                        
-                        if attempt < max_retries:
-                            with st.spinner(f"Self-Correcting code using error feedback (Attempt {attempt + 1})..."):
-                                current_code = refine_code(api_key, current_code, error_log)
+                        current_code = refine_code(api_key, user_prompt, current_code, feedback_log)
 
-            st.divider()
-            # Metrics Summary
-            m1, m2, m3 = st.columns(3)
-            m1.metric("Final Status", "VERIFIED ✅" if verified else "REVIEW NEEDED ⚠️")
-            m2.metric("Iterations Used", f"{iterations_used} / {max_retries}")
-            m3.metric("Security Compliance", "100% Safe" if verified else "Flagged")
-
-            if verified:
-                st.subheader("🎉 Final Verified & Secure Code")
                 st.code(current_code, language="python")
-                
-                st.subheader("🖥️ Sandbox Execution Output")
-                output = run_in_sandbox(current_code)
-                st.code(output, language="text")
-                
-                st.download_button("⬇️ Download Verified Python File", data=current_code, file_name="verified_solution.py")
-            
-            # Save to History
+
+                # Step 2: Automated Verification Pipeline
+                with st.spinner("Running AST Syntax Check, Bandit Security Scan & Sandbox Execution..."):
+                    passed, feedback_log, exec_output = run_verification_pipeline(current_code)
+
+                # Step 3: Feedback Evaluation
+                if passed:
+                    st.success(f"✅ Verification Passed on Iteration #{attempt}!")
+                    final_status = "Verified & Secure"
+                    final_output = exec_output
+
+                    col1, col2 = st.columns(2)
+                    with col1:
+                        st.markdown("### 🎉 Final Verified Code")
+                        st.code(current_code, language="python")
+                        st.download_button(
+                            label="⬇️ Download Verified Python File",
+                            data=current_code,
+                            file_name="verified_code.py",
+                            mime="text/x-python"
+                        )
+                    with col2:
+                        st.markdown("### 🖥️ Sandbox Execution Output")
+                        st.info(exec_output)
+                    break
+                else:
+                    st.error(f"❌ Verification Failed on Iteration #{attempt}")
+                    with st.expander("🔍 View Defect & Vulnerability Diagnostics", expanded=True):
+                        st.text(feedback_log)
+                    if attempt == max_retries:
+                        st.warning("⚠️ Maximum self-correction retries reached without full resolution.")
+
+            # Save run to session history
             st.session_state.history.append({
-                "Time": datetime.now().strftime("%H:%M:%S"),
-                "Prompt": user_prompt[:50] + "...",
-                "Status": "Verified" if verified else "Failed",
-                "Iterations": iterations_used
+                "prompt": user_prompt[:60] + ("..." if len(user_prompt) > 60 else ""),
+                "status": final_status,
+                "iterations": attempts_used,
+                "code": current_code
             })
 
+# ==========================================
+# TAB 2: EXECUTION HISTORY
+# ==========================================
 with tab2:
-    st.subheader("📜 Session Verification Logs")
-    if st.session_state.history:
-        st.table(st.session_state.history)
+    st.subheader("📊 Session Verification Metrics")
+    if not st.session_state.history:
+        st.info("No code generation runs yet. Run a prompt in the first tab to see metrics here!")
     else:
-        st.info("No code generated yet in this session.")
+        total_runs = len(st.session_state.history)
+        verified_runs = sum(1 for item in st.session_state.history if item["status"] == "Verified & Secure")
+        avg_iters = round(sum(item["iterations"] for item in st.session_state.history) / total_runs, 2)
 
+        m1, m2, m3 = st.columns(3)
+        m1.metric("Total Prompts Run", total_runs)
+        m2.metric("Verified & Secure", verified_runs)
+        m3.metric("Avg. Iterations to Fix", avg_iters)
+
+        st.divider()
+        for idx, record in enumerate(reversed(st.session_state.history), 1):
+            with st.expander(f"Run #{total_runs - idx + 1} | {record['status']} ({record['iterations']} iteration(s)) — {record['prompt']}"):
+                st.code(record["code"], language="python")
+
+# ==========================================
+# TAB 3: SYSTEM ARCHITECTURE
+# ==========================================
 with tab3:
-    st.subheader("🏗️ Modular Software Architecture")
-    st.markdown("""
-    - **`app.py` (Presentation Layer):** Streamlit web dashboard, metrics, and session logs.
-    - **`generator.py` (AI Synthesis Layer):** Interfaces with the Transformer model (`gemini-3.5-flash-lite`) for initial synthesis and feedback-driven patching.
-    - **`verifier.py` (Quality & Security Layer):** Performs Python AST syntax parsing, Bandit static vulnerability scanning (CWE checks), and isolated sandbox execution.
-    """)
+    st.subheader("🏗️ Closed-Loop Self-Correcting System Architecture")
+    st.markdown(
+        """
+        This system replaces single-pass LLM code generation with an automated **Generate → Verify → Refine** engineering pipeline:
+
+        1. **Transformer Synthesis Engine (`generator.py`):** Uses Google Gemini (`gemini-3.5-flash-lite`) to translate natural language requirements into Python source code and iteratively repair defects using diagnostic feedback.
+        2. **Static Syntax Verification (`verifier.py` - AST):** Parses code using Python's built-in `ast` module to catch syntax and structural errors before execution.
+        3. **Static Security Analysis (`verifier.py` - Bandit):** Scans the AST for OWASP/CWE vulnerabilities such as Command Injection (`B605`), hardcoded credentials (`B105`), and unsafe `eval()` calls (`B307`).
+        4. **Isolated Sandbox Execution (`verifier.py` - Subprocess):** Executes verified code in a timeout-protected subprocess to detect runtime exceptions (`ZeroDivisionError`, `TypeError`, etc.).
+        5. **Iterative Feedback Controller (`app.py`):** Captures compiler, security, and runtime error traces and feeds them back to the LLM until all gates pass.
+        """
+    )
