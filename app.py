@@ -4,14 +4,14 @@ from dotenv import load_dotenv
 from generator import generate_initial_code, refine_code
 from verifier import run_verification_pipeline
 
-# Load API key from local .env file or Streamlit Cloud Secrets
+# Load API key securely from local .env or Streamlit Cloud Secrets
 load_dotenv()
-default_api_key = os.getenv("GEMINI_API_KEY", "")
-if not default_api_key:
+secret_api_key = os.getenv("GEMINI_API_KEY", "")
+if not secret_api_key:
     try:
-        default_api_key = st.secrets.get("GEMINI_API_KEY", "")
+        secret_api_key = st.secrets.get("GEMINI_API_KEY", "")
     except Exception:
-        default_api_key = ""
+        secret_api_key = ""
 
 st.set_page_config(
     page_title="Self-Correcting AI Code Generator",
@@ -26,12 +26,17 @@ if "history" not in st.session_state:
 # --- SIDEBAR CONFIGURATION ---
 with st.sidebar:
     st.header("⚙️ System Configuration")
-    api_key = st.text_input(
-        "Google Gemini API Key:",
-        value=default_api_key,
-        type="password",
-        help="Automatically loaded from .env or Streamlit Secrets."
-    )
+
+    if secret_api_key:
+        api_key = secret_api_key
+        st.success("🔒 Gemini API Key: Secured via Server Secrets")
+    else:
+        api_key = st.text_input(
+            "Google Gemini API Key:",
+            type="password",
+            help="Enter your Gemini API key if not configured in server secrets."
+        )
+
     max_retries = st.slider("Max Self-Correction Retries:", min_value=1, max_value=5, value=3)
 
     st.divider()
@@ -99,7 +104,7 @@ with tab1:
 
     if st.button("⚡ Generate, Verify & Self-Correct", type="primary"):
         if not api_key:
-            st.error("Please enter your Google Gemini API Key in the sidebar.")
+            st.error("Please configure or enter your Google Gemini API Key in the sidebar.")
         elif not user_prompt.strip():
             st.warning("Please enter a prompt first.")
         else:
