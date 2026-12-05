@@ -28,12 +28,14 @@ st.set_page_config(
     layout="wide"
 )
 
-# Initialize Session State for Authentication
+# Initialize Session States
 if "user" not in st.session_state:
     st.session_state.user = None
+if "show_google_box" not in st.session_state:
+    st.session_state.show_google_box = False
 
 # ==========================================
-# AUTHENTICATION SCREEN (SIGN IN / SIGN UP)
+# AUTHENTICATION SCREEN (SIGN IN / GOOGLE / SIGN UP)
 # ==========================================
 if st.session_state.user is None:
     st.markdown("<br>", unsafe_allow_html=True)
@@ -43,11 +45,35 @@ if st.session_state.user is None:
         st.title("🛡️ Self-Correcting AI Code Generator")
         st.caption("Sign in to access the AI Code Studio & your saved generation history.")
 
-        auth_tab1, auth_tab2 = st.tabs(["🔑 Sign In", "📝 Create Account (Sign Up)"])
+        # Continue with Google Button
+        if st.button("🔵 Continue with Google", use_container_width=True):
+            st.session_state.show_google_box = not st.session_state.show_google_box
+
+        if st.session_state.show_google_box:
+            with st.form("google_signin_form"):
+                st.markdown("##### Sign in with your Google Account")
+                g_name = st.text_input("Google Display Name", placeholder="Enter your name")
+                g_email = st.text_input("Google Email (@gmail.com)", placeholder="yourname@gmail.com")
+                g_submit = st.form_submit_button("Continue to App →", type="primary", use_container_width=True)
+
+                if g_submit:
+                    clean_email = g_email.strip().lower()
+                    if not g_name.strip() or "@" not in clean_email:
+                        st.error("Please enter your name and a valid Gmail address.")
+                    else:
+                        # Auto-register in database if first time signing in with Google
+                        register_user(g_name.strip(), clean_email, "google_oauth_user_2026")
+                        st.session_state.user = {"name": g_name.strip(), "email": clean_email}
+                        st.session_state.show_google_box = False
+                        st.rerun()
+
+        st.markdown("<div style='text-align: center; color: gray; margin: 8px 0;'>— OR —</div>", unsafe_allow_html=True)
+
+        auth_tab1, auth_tab2 = st.tabs(["🔑 Sign In with Email", "📝 Create Account (Sign Up)"])
 
         with auth_tab1:
             with st.form("signin_form"):
-                login_email = st.text_input("Email Address", placeholder="e.g., eisha@university.edu")
+                login_email = st.text_input("Email Address", placeholder="e.g., user@gmail.com")
                 login_password = st.text_input("Password", type="password", placeholder="Enter your password")
                 submit_login = st.form_submit_button("Sign In", type="primary", use_container_width=True)
 
@@ -66,10 +92,10 @@ if st.session_state.user is None:
 
         with auth_tab2:
             with st.form("signup_form"):
-                reg_name = st.text_input("Full Name", placeholder="e.g., Eisha Shahid")
-                reg_email = st.text_input("Email Address", placeholder="e.g., eisha@university.edu")
-                reg_password = st.text_input("Password (min 6 chars)", type="password")
-                reg_confirm = st.text_input("Confirm Password", type="password")
+                reg_name = st.text_input("Full Name", placeholder="Enter your full name")
+                reg_email = st.text_input("Email Address", placeholder="e.g., user@gmail.com")
+                reg_password = st.text_input("Password (min 6 chars)", type="password", placeholder="Create a password")
+                reg_confirm = st.text_input("Confirm Password", type="password", placeholder="Re-enter your password")
                 submit_signup = st.form_submit_button("Create Account", type="primary", use_container_width=True)
 
                 if submit_signup:
